@@ -243,6 +243,40 @@ The Agent Server daemon sets `AGENT_SERVER_DAEMON=1` in its env. If you create h
 
 ---
 
+## GBrain Configuration (configured by /setup-gbrain)
+
+- Mode: local-stdio
+- Engine: pglite (`~/.gbrain/brain.pglite`)
+- Config file: `~/.gbrain/config.json` (mode 0600)
+- Setup date: 2026-07-07
+- MCP registered: yes (user scope — inherited by all Agent Server sessions)
+- Embedding provider: none yet (keyword search only; see `brain/README.md` to enable)
+- Search mode: balanced
+- Artifacts sync: off
+- Current repo policy: read-write
+- Integration plan: `docs/gbrain-setup.md` (Phase 1 complete, tag `gbrain-phase-1`)
+
+## GBrain Search Guidance (configured by /sync-gbrain)
+<!-- gstack-gbrain-search-guidance:start -->
+
+GBrain is set up on this machine. Prefer gbrain over Grep when the question is
+semantic or you don't know the exact identifier yet. The brain holds curated
+knowledge pages about this system (imported from `brain/pages/`).
+
+Prefer gbrain when:
+- "Where is X handled?" / semantic intent, no exact string yet:
+    `gbrain search "<terms>"` or `gbrain query "<question>"`
+- "What did we decide about X?" / past decisions, architecture facts:
+    `gbrain search "<terms>"` (e.g. cron categories, memory design, deploy rules)
+- Saving durable knowledge: `echo "<fact>" | gbrain put <slug>` or the
+  `put_page` MCP tool, then keep `brain/pages/` in sync for version control.
+
+Grep is still right for known exact strings, regex, multiline patterns, and
+file globs. In sessions, the same capabilities are available as `mcp__gbrain__*`
+tools (search, query, get_page, put_page, think, find_experts).
+
+<!-- gstack-gbrain-search-guidance:end -->
+
 ## Credentials
 
 > Add your service credentials here after setup.
