@@ -18,6 +18,7 @@ import {
   ChevronRight,
   PenLine,
   Bot,
+  Brain,
   LogOut,
 } from 'lucide-react'
 import { canAccessRoute } from '@/lib/permissions'
@@ -34,6 +35,7 @@ const NAV_LINKS = [
   { href: '/', label: 'Board', icon: LayoutGrid },
   { href: '/chat', label: 'Chat', icon: Bot },
   { href: '/ops', label: 'Ops', icon: Activity },
+  { href: '/brain', label: 'Brain', icon: Brain },
   { href: '/calendar', label: 'Calendar', icon: Calendar },
   { href: '/draw', label: 'Draw', icon: PenLine },
   { href: '/settings', label: 'Settings', icon: Settings },

@@ -6,6 +6,7 @@ const ROUTE_PERMISSIONS: Record<string, UserRole[]> = {
   '/chat': ['owner'],
   '/activity': ['owner'],
   '/cron': ['owner'],
+  '/brain': ['owner'],
   '/calendar': ['owner', 'admin'],
   '/draw': ['owner', 'admin'],
   '/settings': ['owner', 'admin', 'member'],
