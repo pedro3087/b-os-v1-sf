@@ -4,6 +4,8 @@ An AI-powered operating system for your business. Three production-ready compone
 
 > Not a chatbot wrapper. The Agent Server literally spawns the same `claude` process you use in your terminal — with all your tools, skills, memory, and context — and makes it reachable from your phone via Telegram or the Mission Control PWA.
 
+📖 **New here? Read the [User Manual](docs/USER_MANUAL.md)** — how to use every surface, day-to-day recipes, diagrams, and troubleshooting. This README covers architecture and setup.
+
 ---
 
 ## Table of Contents
@@ -516,7 +518,9 @@ A note on `bypassPermissions`: the Agent Server runs Claude with tool-use confir
 business-os/
 ├── CLAUDE.md                         # AI system prompt (personalize this)
 ├── docs/
-│   └── SETUP_PROMPT.md               # Complete setup guide + SQL schemas + knowledge base
+│   ├── USER_MANUAL.md                # How to use everything — chapters, recipes, diagrams
+│   ├── SETUP_PROMPT.md               # Complete setup guide + SQL schemas + knowledge base
+│   └── gbrain-setup.md               # GBrain integration plan (3 phases)
 ├── .claude/
 │   ├── prompts/                      # Blueprint development methodology
 │   ├── PRPs/                         # Product Requirements Proposal templates
