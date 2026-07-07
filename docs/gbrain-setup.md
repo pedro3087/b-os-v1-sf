@@ -2,7 +2,7 @@
 
 **Repo:** `pedro3087/b-os-v1-sf` · **Goal:** add GBrain as the memory layer under the existing Business OS (Mission Control + Agent Server + Finance OS), in three phases, without breaking anything that works today.
 
-This kit has two parts: **(A) what you do before and during** (10–15 minutes of prep, plus decision points), and **(B) the master prompt** you paste into Claude Code, verbatim.
+This kit has three parts: **(A) what you do before and during** (10–15 minutes of prep, plus decision points), **(B) the master prompt** you paste into Claude Code, verbatim, and **(C) field notes from the first implementation** — lessons learned that the next run (another Business OS, another company, another repo) should read alongside Part B. When Part C contradicts Part B, Part C wins: it's what reality taught us.
 
 ---
 
@@ -218,3 +218,62 @@ monthly cost estimate based on actual Phase 2–3 usage, and suggested next step
 | Phase 2, step 4 | Approve/decline backfill after seeing the cost estimate |
 | Phase 3, step 1 | Add Supabase connection env vars; confirm pgvector enabled |
 | Phase 3, step 2 | Review the exported memories before they're imported into the brain |
+
+---
+
+## PART C — Field notes from the first implementation
+
+**Source:** `pedro3087/b-os-v1-sf`, 2026-07-07, Windows 11, gbrain v0.42.57, branch `feature/gbrain-integration`, tags `gbrain-phase-1` / `gbrain-phase-2`. Phases 1–2 fully verified; Phase 3 code complete (migration pending Supabase). Give this whole section to the agent along with Part B — each note says what to do differently or what to check first.
+
+### C1 — The MCP inheritance crux (verify this before anything else)
+
+The single fact Phase 1 hinges on: how the Agent Server spawns SDK sessions. In this codebase every `query()` call used `settingSources: ['project', 'user']`, which means **one user-scope registration (`claude mcp add --scope user gbrain -- <abs-path> serve`) reaches every surface — terminal, Telegram, dashboard chat, cron — with zero core-code changes.** Make Phase 0 confirm the target repo's equivalent before designing anything. If the target builds session config programmatically without user settingSources, plan the fallback: an additive `mcpServers` option in the spawn call behind an env flag.
+
+Fast Phase-1 smoke test that exercises the exact config spawned sessions use:
+```bash
+claude -p --permission-mode bypassPermissions \
+  "Use the gbrain MCP search tool to find <seeded fact>. Reply with the fact and the page slug."
+```
+
+### C2 — `gbrain import` silently skips gitignored files (cost us an hour)
+
+The obvious design — an in-repo `brain/inbox/` directory, gitignored because it's transient — imports **zero pages, with no error** (`0 imported, 0 skipped`). gbrain intentionally honors `.gitignore` inside git repos. Put the ingestion inbox **outside the repo** (`~/.gbrain/inbox/<project>/`): it fixes the import AND is better privacy posture — conversation transcripts can never be accidentally committed. Keep only curated pages (`brain/pages/`) and schema docs in the repo.
+
+### C3 — Windows-specific landmines (all solvable, ~30 min total)
+
+- **bun via npm ≠ bun on PATH for gbrain's shim.** If bun was installed with `npm i -g bun`, gbrain's `~/.bun/bin/gbrain.exe` shim fails with "bun is not installed in %PATH%". Fix: copy the real `bun.exe` (from `<node>/node_modules/bun/bin/`) into `~/.bun/bin/` and add that dir to the **persistent user PATH** (registry, not just the current shell — Claude Code must resolve it when spawning the MCP server).
+- **Blocked postinstall** (gbrain issue #218): `bun install -g` blocks the migration hook. Run `gbrain apply-migrations --yes` manually after install.
+- **`better-sqlite3@9.x` cannot install on Node 22** without a C++ toolchain (no prebuilds). If the host system uses it, bump to `^11` (API-compatible) — this was a pre-existing base-system bug that only surfaced during integration.
+- **vitest's default forks pool flakes on Windows** (`tinypool spawn UNKNOWN`). Pin `pool: 'threads'` in `vitest.config.ts`.
+- **`jq` is often missing on Windows** — gstack helper scripts (repo-policy etc.) degrade; the underlying JSON files can be written by hand (see `~/.gstack/gbrain-repo-policy.json`, schema `{"_schema_version":2,"<host/org/repo>":"read-write"}`).
+- gbrain itself is Mac/Linux-first but everything used here (init, import, search, serve/MCP, doctor) worked on Windows; recent releases carry Windows fixes.
+
+### C4 — Zero-key start is real and fine
+
+`gbrain init --pglite --no-embedding` + `gbrain config set search.mode balanced` gives a fully working brain at $0: keyword/FTS search, cited results, all MCP tools. Balanced mode doesn't use LLM expansion, so it needs no OpenAI key either. Semantic search is a later one-liner (`gbrain config set embedding_model …` + `gbrain embed --stale`). Don't let embedding-provider selection block Phase 1. Expect a benign `ze_embedding_health` doctor warning until a key is added.
+
+### C5 — Ingestion architecture that worked (deviates from Part B's job list)
+
+Part B asks for a cron job that "processes the ingestion inbox." Don't burn an LLM session hourly for a file import. The shape that worked:
+
+1. **One choke point.** Find where the target system already persists conversation turns (here: `saveConversationTurn()` covered both Telegram and dashboard chat). Hook exactly there — one line.
+2. **Pure-code adapter** (`brain.ts`): redact secrets → write markdown with a **content-hashed slug** (idempotent by construction) → atomic tmp+rename → debounced (~60s) `gbrain import <inbox> --no-embed` as a child process. No LLM anywhere in the request path. This is gbrain's own "deterministic collectors" doctrine — code collects, LLM judges.
+3. **One nightly LLM job** (here `brain-dream`, 3 AM, its own cron category): catch-up import + synthesize `session-summary` pages from yesterday's notes + `gbrain dream`. Session summaries at *session end* (Part B's original idea) would mean an LLM call per conversation — nightly batch is cheaper and works.
+4. **Hard contracts, unit-tested:** adapter never throws (dead brain = files queue up, user flow unaffected); `BRAIN_INGEST=off` kill switch; duplicate replay → same slug → `0 pages imported`.
+
+### C6 — PGLite is single-writer; design reads to degrade
+
+Every Claude session spawns its own `gbrain serve`, and CLI calls (`import`, `search`, `dream`) contend for the same PGLite lock. We observed one transient search failure from this. Rules: every read path returns `[]`/empty on failure instead of blocking or throwing (the hybrid memory context then just carries recent turns); schedule dream/sync at night; if contention becomes chronic, switch to one shared `gbrain serve --http` daemon and re-register the MCP with `-t http`.
+
+### C7 — MEMORY_MODE demotion: smaller than it sounds
+
+`hybrid` (default) = recent-N turns from the legacy store + top-3 brain search results (8s timeout, cited by slug), both wrapped in the existing external-data markers; `legacy` = old behavior, untouched code path. Nothing is deleted either way — rollback is one env var. If the target system has no existing memory to demote, skip the flag and just inject brain results. Note: Part B's "migrate high-salience memories" step is vacuous on a fresh install (no memory DB exists until the agent server has actually run).
+
+### C8 — Misc facts that save time
+
+- `gbrain search` has **no `--json`**; parse lines matching `^\[score\] slug -- excerpt` (continuation lines belong to the previous result).
+- `gbrain schema list/show` was inconsistent in v0.42; frontmatter `type:` conventions documented in `brain/schemas/README.md` worked fine as the schema contract.
+- Security wrapping: brain content entering sessions as **MCP tool results needs no extra wrapping** (it's tool output, not prompt text). Only wrap where *your* code concatenates brain content into prompts (reuse the repo's existing wrapper).
+- The Mission Control "Brain" page pattern: MC API route (platform auth) → proxy with the existing gateway bearer → new `GET /brain/search` on the Agent Server → `brainSearch()`. Copy an existing proxy route (e.g. cron) — total ~150 lines including UI.
+- Phase gates when the base system isn't fully configured: live per-surface checks (real Telegram message, real cron run) may be blocked. Config-level evidence + the C1 headless smoke test is an acceptable interim — but **write the deferred checks down explicitly** at each gate and re-run them when the base system comes up.
+- Cost reality at personal scale: $0 embeddings (keyword mode) + one nightly LLM session (weekly-shared cron category) + Supabase free tier. The Part A cost worry ($5–15/mo) only starts when embeddings are enabled.
