@@ -89,6 +89,50 @@ gbrain doctor --json                        # health check
 Drop a `.md` file in `brain/pages/` and run `gbrain import brain/pages --no-embed`.
 Imports are idempotent (same content → no duplicate).
 
+## Memory modes (Phase 3)
+
+`MEMORY_MODE` in `agent-server/.env` controls how conversation context is built:
+
+- **`hybrid` (default):** SQLite memory is demoted to short-term conversational
+  continuity (last 5 turns); long-term recall comes from a GBrain keyword search
+  (top 3, 8s timeout, cited by slug). If the brain is unreachable, it silently
+  degrades to recent-only — conversations never block on the brain.
+- **`legacy`:** the original dual-sector FTS5 behavior, SQLite only. Instant
+  rollback: set `MEMORY_MODE=legacy` and restart the agent server.
+
+Both modes wrap injected context in the external-data markers (`security.ts`).
+Nothing is deleted from SQLite in either mode.
+
+## Brain page in Mission Control (Phase 3)
+
+`/brain` in the dashboard (owner-only, read-only v1): search box → Agent Server
+`GET /brain/search` → cited results (slug + score + excerpt). Works keyword-only
+today; the same page benefits automatically once embeddings are enabled.
+
+## Migrating to Supabase (Phase 3 — pending)
+
+The brain currently runs on local PGLite. To promote it to the shared Supabase
+Postgres (pgvector), following gbrain's documented path:
+
+```bash
+# 1. In Supabase dashboard: Database → Extensions → enable `vector`
+# 2. Get the Session Pooler URL (Settings → Database → Connection Pooler → Session)
+# 3. Migrate (the PGLite brain stays on disk as a frozen backup):
+timeout 180 gbrain migrate --to supabase --url "$GBRAIN_DATABASE_URL"
+gbrain doctor --json     # verify against the new engine
+```
+
+Rollback: `gbrain migrate --to pglite` — or edit `~/.gbrain/config.json` to
+point back at the untouched PGLite directory.
+
+## Cost note
+
+What drives spend: (1) embedding API calls — currently $0 (no provider; keyword
+search only); enabling OpenAI/ZeroEntropy costs pennies to a few dollars per
+month at personal scale. (2) The nightly `brain-dream` job runs one Claude
+session per night (shared weekly via the `cron-brain` category). (3) Supabase
+free tier covers the brain database comfortably at personal scale.
+
 ## Upgrading to semantic search (later)
 
 Keyword search works today with zero keys. To enable vector/semantic search:

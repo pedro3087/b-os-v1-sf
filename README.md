@@ -160,6 +160,7 @@ The command center. Installable on your phone as a PWA (standalone display, offl
 | `/activity` | Activity feed + sessions/conversations monitor |
 | `/ops` | Real-time agent operations log (live SSE stream of tool calls) |
 | `/cron` | Cron job management UI (run / pause / resume) |
+| `/brain` | GBrain knowledge search — cited results from the memory layer (owner-only, read-only) |
 | `/calendar` | Calendar view (role-gated) |
 | `/conversations` | Conversation feed |
 | `/draw`, `/draw/[id]` | Excalidraw whiteboard with Mermaid conversion and per-drawing AI chat |
@@ -272,7 +273,7 @@ Rolled out in three gated phases (plan: [docs/gbrain-setup.md](docs/gbrain-setup
 
 - ✅ **Phase 1 (done):** local PGLite brain, user-scope MCP registration inherited by all surfaces, keyword search (no embedding keys required), seed pages, verified end-to-end.
 - ✅ **Phase 2 (done):** the brain feeds itself — every conversation turn (Telegram + MC chat) is redacted and written to an out-of-repo inbox by [brain.ts](agent-server/src/brain.ts), a debounced deterministic `gbrain import` lands it within ~a minute, and the nightly `brain-dream` scheduler job synthesizes session summaries and runs `gbrain dream` enrichment (no second daemon; `BRAIN_INGEST=off` kill switch). Finance-report and task-digest streams have their schema contract defined and activate once Supabase is configured.
-- ⏳ **Phase 3:** migrate brain to the shared Supabase Postgres (pgvector), demote SQLite memory behind a `MEMORY_MODE=hybrid|legacy` flag, add a read-only Brain search page to Mission Control.
+- 🟡 **Phase 3 (code done, migration pending):** SQLite memory demoted behind `MEMORY_MODE=hybrid|legacy` (hybrid = recent turns from SQLite + long-term recall from brain search, with silent fallback), read-only **Brain page** in Mission Control (`/brain`, owner-only, proxied through the Agent Server with the existing gateway auth). Remaining: migrate the brain database from local PGLite to the shared Supabase Postgres (pgvector) — blocked on the Supabase project being created.
 
 **Security posture:** brain retrievals enter sessions only as MCP tool results; anything the system itself injects into prompts passes through the existing external-data wrapping ([security.ts](agent-server/src/security.ts) `wrapMemoryContext`, scheduler `SECURITY_PREAMBLE`).
 
