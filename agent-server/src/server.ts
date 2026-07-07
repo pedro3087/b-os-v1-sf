@@ -31,6 +31,7 @@ import { saveConversationTurn } from './memory.js'
 import { listSessions, getSessionMessages } from '@anthropic-ai/claude-agent-sdk'
 import { logger } from './logger.js'
 import { validateInput, validateUrl, redactSecrets, MAX_DOWNLOAD_SIZE } from './security.js'
+import { brainSearch } from './brain.js'
 import { opsLogger, type OpsEvent } from './ops-logger.js'
 
 // ─── Status helpers ──────────────────────────────────────────────────────────
@@ -557,6 +558,20 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       logger.error({ err }, 'getSessionMessages error')
       sendJSON(res, 500, { error: 'Failed to get session messages' })
     }
+    return
+  }
+
+  // GET /brain/search?q=&limit= — read-only GBrain keyword search (Phase 3)
+  if (req.method === 'GET' && req.url?.startsWith('/brain/search')) {
+    const url = new URL(req.url, `http://localhost:${PORT}`)
+    const q = url.searchParams.get('q') ?? ''
+    const limit = Math.min(parseInt(url.searchParams.get('limit') ?? '10', 10) || 10, 25)
+    if (!q.trim()) {
+      sendJSON(res, 400, { error: 'Missing query parameter "q"' })
+      return
+    }
+    const results = await brainSearch(q, limit)
+    sendJSON(res, 200, { query: q, results })
     return
   }
 

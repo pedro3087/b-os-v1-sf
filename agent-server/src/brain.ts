@@ -119,6 +119,56 @@ export function ingestConversationTurn(
   })
 }
 
+// ─── Read path: keyword search (used by MEMORY_MODE=hybrid and /brain/search) ─
+
+export interface BrainSearchResult {
+  score: number
+  slug: string
+  excerpt: string
+}
+
+const SEARCH_TIMEOUT_MS = 8_000
+const RESULT_LINE = /^\[([\d.]+)\]\s+(\S+)\s+--\s?(.*)$/
+
+/**
+ * Run `gbrain search` and parse its `[score] slug -- excerpt` output.
+ * Never rejects — any failure (missing binary, timeout, bad output) returns [].
+ */
+export function brainSearch(queryText: string, limit = 5): Promise<BrainSearchResult[]> {
+  if (!enabled()) return Promise.resolve([])
+  const q = queryText.trim().slice(0, 500)
+  if (!q) return Promise.resolve([])
+
+  return new Promise((resolve) => {
+    execFile(
+      gbrainBin(),
+      ['search', q, '--limit', String(limit)],
+      { timeout: SEARCH_TIMEOUT_MS, windowsHide: true },
+      (err, stdout) => {
+        if (err) {
+          logger.warn({ err: String(err).slice(0, 200) }, 'brain search failed (ignored)')
+          resolve([])
+          return
+        }
+        const results: BrainSearchResult[] = []
+        let current: BrainSearchResult | null = null
+        for (const line of stdout.split('\n')) {
+          const m = RESULT_LINE.exec(line)
+          if (m) {
+            if (current) results.push(current)
+            current = { score: Number(m[1]), slug: m[2], excerpt: m[3] }
+          } else if (current && line.trim()) {
+            current.excerpt += ` ${line.trim()}`
+          }
+        }
+        if (current) results.push(current)
+        for (const r of results) r.excerpt = r.excerpt.slice(0, 400)
+        resolve(results)
+      },
+    )
+  })
+}
+
 // ─── Debounced deterministic import ──────────────────────────────────────────
 
 let importTimer: ReturnType<typeof setTimeout> | null = null

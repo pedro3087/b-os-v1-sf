@@ -9,7 +9,7 @@ const inbox = mkdtempSync(join(tmpdir(), 'brain-test-'))
 process.env['BRAIN_INBOX_DIR'] = inbox
 process.env['BRAIN_GBRAIN_BIN'] = 'nonexistent-gbrain-binary-for-tests'
 
-const { brainInbox, ingestConversationTurn, runInboxImport } = await import('../src/brain.js')
+const { brainInbox, ingestConversationTurn, runInboxImport, brainSearch } = await import('../src/brain.js')
 
 afterAll(() => {
   rmSync(inbox, { recursive: true, force: true })
@@ -72,6 +72,14 @@ describe('brain ingestion adapter', () => {
 
   it('failure isolation: a broken gbrain binary never rejects', async () => {
     await expect(runInboxImport()).resolves.toBeUndefined()
+  })
+
+  it('brainSearch returns [] on a broken binary instead of rejecting', async () => {
+    await expect(brainSearch('anything')).resolves.toEqual([])
+  })
+
+  it('brainSearch returns [] for blank queries without spawning', async () => {
+    await expect(brainSearch('   ')).resolves.toEqual([])
   })
 
   it('never throws even when the inbox path is unwritable', () => {
