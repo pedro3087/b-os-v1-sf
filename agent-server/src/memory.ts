@@ -6,6 +6,7 @@ import {
   decayMemories as dbDecayMemories,
 } from './db.js'
 import { wrapMemoryContext, redactSecrets } from './security.js'
+import { ingestConversationTurn } from './brain.js'
 
 // Signals indicating semantic memory (something about the user / preferences)
 const SEMANTIC_PATTERN = /\b(my|i am|i'm|i'm|i prefer|remember|always|never|i work|i use|i live|i like|i hate|my name|my business|my project)\b/i
@@ -54,6 +55,10 @@ export async function saveConversationTurn(
   // Save the user+assistant pair as a single memory (redact secrets from agent output)
   const content = `User: ${userMsg.slice(0, 500)}\nAssistant: ${redactSecrets(assistantMsg.slice(0, 500))}`
   saveMemory(chatId, content, sector)
+
+  // Long-term memory: mirror the turn into the GBrain inbox (never throws,
+  // BRAIN_INGEST=off disables). See agent-server/src/brain.ts.
+  ingestConversationTurn(chatId, userMsg, assistantMsg)
 }
 
 /**
