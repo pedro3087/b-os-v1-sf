@@ -96,7 +96,9 @@ flowchart LR
     Surfaces -->|"mcp__gbrain__ tools:<br/>search · query · put_page"| SERVE["gbrain serve<br/>(spawned per session, stdio)"]
     SERVE --> DB[("~/.gbrain/brain.pglite<br/>hybrid search: keyword + vector")]
     PAGES["brain/pages/*.md<br/>(version-controlled seed pages)"] -->|gbrain import| DB
-    SCHED["Agent Server cron<br/>(Phase 2: nightly gbrain dream)"] -.-> SERVE
+    TURNS["Every conversation turn<br/>(Telegram + MC chat)"] -->|"brain.ts adapter<br/>→ ~/.gbrain/inbox/ (redacted, idempotent)"| IMP["debounced gbrain import<br/>(deterministic, no LLM)"]
+    IMP --> DB
+    DREAM["brain-dream cron (3 AM)<br/>session summaries + gbrain dream"] --> DB
 ```
 
 One MCP registration covers everything: the Agent Server spawns every session with `settingSources: ['project', 'user']`, so the user-scope gbrain server is inherited by the terminal, Telegram, Mission Control chat, and cron — zero code changes.
@@ -269,7 +271,7 @@ Add knowledge by dropping markdown into [brain/pages/](brain/pages/) and re-runn
 Rolled out in three gated phases (plan: [docs/gbrain-setup.md](docs/gbrain-setup.md)):
 
 - ✅ **Phase 1 (done):** local PGLite brain, user-scope MCP registration inherited by all surfaces, keyword search (no embedding keys required), seed pages, verified end-to-end.
-- ⏳ **Phase 2:** ingestion adapters (Telegram transcripts, session summaries, finance reports, task digests) + nightly `gbrain dream` enrichment driven by the existing Agent Server scheduler (no second daemon).
+- ✅ **Phase 2 (done):** the brain feeds itself — every conversation turn (Telegram + MC chat) is redacted and written to an out-of-repo inbox by [brain.ts](agent-server/src/brain.ts), a debounced deterministic `gbrain import` lands it within ~a minute, and the nightly `brain-dream` scheduler job synthesizes session summaries and runs `gbrain dream` enrichment (no second daemon; `BRAIN_INGEST=off` kill switch). Finance-report and task-digest streams have their schema contract defined and activate once Supabase is configured.
 - ⏳ **Phase 3:** migrate brain to the shared Supabase Postgres (pgvector), demote SQLite memory behind a `MEMORY_MODE=hybrid|legacy` flag, add a read-only Brain search page to Mission Control.
 
 **Security posture:** brain retrievals enter sessions only as MCP tool results; anything the system itself injects into prompts passes through the existing external-data wrapping ([security.ts](agent-server/src/security.ts) `wrapMemoryContext`, scheduler `SECURITY_PREAMBLE`).
@@ -375,6 +377,8 @@ npm install && npm run dev
 | `SCHEDULER_TZ` | No | Cron timezone (default UTC) |
 | `OPENROUTER_API_KEY` | No | AI image generation (Gemini via OpenRouter) |
 | `GOG_KEYRING_PASSWORD` / `GOG_ENABLE_COMMANDS` | No | Google Workspace (gog CLI) |
+| `BRAIN_INGEST` | No | Set `off` to disable GBrain conversation ingestion |
+| `BRAIN_INBOX_DIR` / `BRAIN_GBRAIN_BIN` | No | Override brain inbox location / gbrain binary path |
 
 **Run as a background service** (starts on boot, auto-restarts):
 

@@ -20,6 +20,42 @@ cron jobs) as an MCP server.
 **Decisions:** no embedding provider yet (keyword/FTS search only, $0);
 search mode `balanced`; PGLite locally now, Supabase pgvector in Phase 3.
 
+## Automatic ingestion (Phase 2)
+
+The brain feeds itself — no LLM in the request path (deterministic-collector
+pattern from gbrain's own docs):
+
+```
+conversation turn (Telegram / MC chat)
+   └─ saveConversationTurn()                 [existing choke point, memory.ts]
+        └─ ingestConversationTurn()          [brain.ts — secrets redacted, never throws]
+             └─ ~/.gbrain/inbox/business-os/<slug>.md   [content-hashed slug = idempotent]
+                  └─ debounced `gbrain import --no-embed` (~60s later, child process)
+                       └─ page indexed, searchable from every surface
+
+nightly 3 AM (Agent Server scheduler, job `brain-dream`, category cron-brain)
+   ├─ gbrain import (catch-up for anything the debounce missed)
+   ├─ synthesize session-summary pages from yesterday's notes (LLM work)
+   └─ gbrain dream (entity sweep, consolidation, link reconciliation)
+```
+
+Properties (unit-tested in `agent-server/test/brain.test.ts`):
+
+- **Idempotent** — replaying the same turn produces the same slug; re-import is a no-op.
+- **Failure-isolated** — a dead brain, broken binary, or unwritable inbox is logged
+  and swallowed; Telegram/chat flows never notice. Inbox files simply wait.
+- **Kill switch** — `BRAIN_INGEST=off` in `agent-server/.env` disables everything.
+- **Inbox location** — outside the repo (`~/.gbrain/inbox/business-os/`) on purpose:
+  transcripts must never risk being committed, and `gbrain import` honors
+  `.gitignore`, so an ignored in-repo inbox would be silently skipped.
+  Override with `BRAIN_INBOX_DIR`.
+
+Page kinds and frontmatter contract: [schemas/README.md](schemas/README.md).
+
+**Not yet wired** (need the Supabase base setup finished first): `finance-report`
+and `task-digest` streams. Enable by adding cron jobs that query Supabase and
+write via `brainInbox()` or `gbrain put` — the schema contract is already defined.
+
 ## Why every surface gets the brain
 
 The Agent Server spawns every SDK session with `settingSources: ['project', 'user']`
