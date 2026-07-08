@@ -1,8 +1,10 @@
 # Business OS
 
-An AI-powered operating system for your business. Three production-ready components that work together or independently: a **web dashboard** (Mission Control), a **persistent AI agent** that runs the real Claude Code CLI on your machine (Agent Server), and a **personal finance tracker** with an AI CFO (Finance OS).
+An AI-powered operating system for your business. Three production-ready components that work together or independently: a **web dashboard** (Mission Control), a **persistent AI agent** that runs the real Claude Code CLI on your machine (Agent Server), and a **personal finance tracker** with an AI CFO (Finance OS) — plus a **long-term memory layer** ([GBrain](https://github.com/garrytan/gbrain)) that gives every AI surface cited, searchable recall.
 
 > Not a chatbot wrapper. The Agent Server literally spawns the same `claude` process you use in your terminal — with all your tools, skills, memory, and context — and makes it reachable from your phone via Telegram or the Mission Control PWA.
+
+📖 **New here? Read the [User Manual](docs/USER_MANUAL.md)** — how to use every surface, day-to-day recipes, diagrams, and troubleshooting. This README covers architecture and setup.
 
 ---
 
@@ -14,6 +16,7 @@ An AI-powered operating system for your business. Three production-ready compone
   - [Mission Control](#1-mission-control--web-dashboard-pwa)
   - [Agent Server](#2-agent-server--persistent-ai-agent)
   - [Finance OS](#3-finance-os--personal-finance--ai-cfo)
+- [GBrain — Long-Term Memory Layer](#gbrain--long-term-memory-layer)
 - [Tech Stack](#tech-stack)
 - [Setup](#setup)
 - [Usage](#usage)
@@ -45,6 +48,11 @@ You (Browser / Telegram / Phone / Claude Code CLI)
             ├── Transactions, recurring + annual expenses
             ├── Reports, charts, business-health calculator
             └── AI CFO agent (OpenRouter: Claude / Gemini)
+
+    GBrain (memory layer, via MCP) ──> available to EVERY Claude surface
+            ├── Hybrid-search knowledge base (PGLite → Supabase pgvector)
+            ├── Cited answers: search / query / put_page tools
+            └── brain/ workspace in this repo (seed pages, docs)
 ```
 
 ### How everything talks to each other
@@ -70,7 +78,32 @@ flowchart TD
     MC --> SB[("Supabase<br/>PostgreSQL + Auth + RLS")]
     FIN --> SB
     FIN -->|AI CFO| OR["OpenRouter<br/>Claude / Gemini"]
+
+    SDK -.->|"MCP (user scope)"| GB["GBrain MCP server<br/>gbrain serve"]
+    CLI -.->|MCP| GB
+    GB --> BRAIN[("Brain DB<br/>PGLite → Supabase pgvector")]
 ```
+
+### How memory flows through GBrain
+
+```mermaid
+flowchart LR
+    subgraph Surfaces["Every Claude surface"]
+        T["Terminal<br/>(Claude Code CLI)"]
+        TG2["Telegram bot"]
+        MC2["Mission Control chat"]
+        CR["Cron jobs"]
+    end
+
+    Surfaces -->|"mcp__gbrain__ tools:<br/>search · query · put_page"| SERVE["gbrain serve<br/>(spawned per session, stdio)"]
+    SERVE --> DB[("~/.gbrain/brain.pglite<br/>hybrid search: keyword + vector")]
+    PAGES["brain/pages/*.md<br/>(version-controlled seed pages)"] -->|gbrain import| DB
+    TURNS["Every conversation turn<br/>(Telegram + MC chat)"] -->|"brain.ts adapter<br/>→ ~/.gbrain/inbox/ (redacted, idempotent)"| IMP["debounced gbrain import<br/>(deterministic, no LLM)"]
+    IMP --> DB
+    DREAM["brain-dream cron (3 AM)<br/>session summaries + gbrain dream"] --> DB
+```
+
+One MCP registration covers everything: the Agent Server spawns every session with `settingSources: ['project', 'user']`, so the user-scope gbrain server is inherited by the terminal, Telegram, Mission Control chat, and cron — zero code changes.
 
 ### Unified session architecture
 
@@ -103,6 +136,7 @@ What you can actually run on this repo:
 | **Task / project management** | Kanban board with drag & drop, labels, assignees, saved views, task relations, templates, and batch actions. Agent events auto-create/update tasks. |
 | **Hands-free voice assistant** | Send a Telegram voice note → Groq Whisper transcribes → Claude answers → ElevenLabs speaks the reply back as a voice message. |
 | **An assistant that learns you** | Dual-sector memory: semantic facts ("I prefer…", "my business is…") persist long-term; episodic conversation decays. FTS5 search injects relevant memories into each conversation. |
+| **A shared brain across all surfaces** | GBrain memory layer via MCP: save a fact from the terminal, retrieve it (with citation) from Telegram, Mission Control chat, or a cron job. Version-controlled knowledge pages in `brain/`. |
 | **Personal / small-business finances** | Log income, expenses, and transfers; auto-generate transactions from recurring monthly and annual expenses; monthly reports and charts. |
 | **AI financial analysis** | The AI CFO reads your live transaction data and answers questions, streams structured insights (analyze / calculate / recommend / alert), and supports images and web search. |
 | **Business health scoring** | Calculator wizard computes survival (margin, break-even, runway), growth (CAC, LTV, retention), and efficiency (revenue/employee) metrics benchmarked by industry. |
@@ -128,6 +162,7 @@ The command center. Installable on your phone as a PWA (standalone display, offl
 | `/activity` | Activity feed + sessions/conversations monitor |
 | `/ops` | Real-time agent operations log (live SSE stream of tool calls) |
 | `/cron` | Cron job management UI (run / pause / resume) |
+| `/brain` | GBrain knowledge search — cited results from the memory layer (owner-only, read-only) |
 | `/calendar` | Calendar view (role-gated) |
 | `/conversations` | Conversation feed |
 | `/draw`, `/draw/[id]` | Excalidraw whiteboard with Mermaid conversion and per-drawing AI chat |
@@ -205,6 +240,47 @@ Standalone finance tracker (Spanish-first UI, `es-MX`). No Agent Server required
 
 ---
 
+## GBrain — Long-Term Memory Layer
+
+[GBrain](https://github.com/garrytan/gbrain) gives the whole system a **shared, persistent, searchable memory with cited answers**. It complements (and will eventually demote) the Agent Server's short-term SQLite memory:
+
+| | SQLite memory (built-in) | GBrain |
+|---|---|---|
+| **Role** | Short-term conversational continuity | Long-term knowledge & recall |
+| **Storage** | `agent-server/store/agent-server.db` (FTS5) | `~/.gbrain/brain.pglite` (PGLite → Supabase pgvector in Phase 3) |
+| **Retrieval** | FTS5 + salience decay | Hybrid search (keyword + vectors), cited answers |
+| **Reaches** | Telegram bot only | Every Claude surface via MCP |
+
+### Using it
+
+From **any Claude session** (terminal, Telegram, MC chat) — just ask:
+- *"Search the brain for how cron sessions rotate"* → `search` / `query` tools return cited pages
+- *"Save this decision to the brain"* → `put_page`
+
+From the **CLI**:
+
+```bash
+gbrain search "cron session categories"      # ranked pages
+gbrain query "how does voice input work?"    # synthesized answer with citations
+echo "fact worth keeping" | gbrain put my-note
+gbrain import brain/pages --no-embed         # re-import the version-controlled pages
+gbrain stats && gbrain doctor --json         # health
+```
+
+Add knowledge by dropping markdown into [brain/pages/](brain/pages/) and re-running the import — it's idempotent. Full setup, teardown, and caveats live in [brain/README.md](brain/README.md).
+
+### Current status & roadmap
+
+Rolled out in three gated phases (plan: [docs/gbrain-setup.md](docs/gbrain-setup.md)):
+
+- ✅ **Phase 1 (done):** local PGLite brain, user-scope MCP registration inherited by all surfaces, keyword search (no embedding keys required), seed pages, verified end-to-end.
+- ✅ **Phase 2 (done):** the brain feeds itself — every conversation turn (Telegram + MC chat) is redacted and written to an out-of-repo inbox by [brain.ts](agent-server/src/brain.ts), a debounced deterministic `gbrain import` lands it within ~a minute, and the nightly `brain-dream` scheduler job synthesizes session summaries and runs `gbrain dream` enrichment (no second daemon; `BRAIN_INGEST=off` kill switch). Finance-report and task-digest streams have their schema contract defined and activate once Supabase is configured.
+- 🟡 **Phase 3 (code done, migration pending):** SQLite memory demoted behind `MEMORY_MODE=hybrid|legacy` (hybrid = recent turns from SQLite + long-term recall from brain search, with silent fallback), read-only **Brain page** in Mission Control (`/brain`, owner-only, proxied through the Agent Server with the existing gateway auth). Remaining: migrate the brain database from local PGLite to the shared Supabase Postgres (pgvector) — blocked on the Supabase project being created.
+
+**Security posture:** brain retrievals enter sessions only as MCP tool results; anything the system itself injects into prompts passes through the existing external-data wrapping ([security.ts](agent-server/src/security.ts) `wrapMemoryContext`, scheduler `SECURITY_PREAMBLE`).
+
+---
+
 ## Tech Stack
 
 | Layer | Technology |
@@ -219,6 +295,7 @@ Standalone finance tracker (Spanish-first UI, `es-MX`). No Agent Server required
 | Telegram bot | grammY |
 | Voice | Groq Whisper `whisper-large-v3` (STT) · ElevenLabs `eleven_flash_v2_5` (TTS) |
 | Memory search | SQLite FTS5 full-text search with salience decay |
+| Long-term memory | GBrain (Bun + PGLite/pgvector, hybrid search, MCP) |
 | Scheduling | cron-parser + 60s poll loop |
 | Drag & drop | dnd-kit |
 | Whiteboard | Excalidraw + mermaid-to-excalidraw |
@@ -303,6 +380,8 @@ npm install && npm run dev
 | `SCHEDULER_TZ` | No | Cron timezone (default UTC) |
 | `OPENROUTER_API_KEY` | No | AI image generation (Gemini via OpenRouter) |
 | `GOG_KEYRING_PASSWORD` / `GOG_ENABLE_COMMANDS` | No | Google Workspace (gog CLI) |
+| `BRAIN_INGEST` | No | Set `off` to disable GBrain conversation ingestion |
+| `BRAIN_INBOX_DIR` / `BRAIN_GBRAIN_BIN` | No | Override brain inbox location / gbrain binary path |
 
 **Run as a background service** (starts on boot, auto-restarts):
 
@@ -439,7 +518,9 @@ A note on `bypassPermissions`: the Agent Server runs Claude with tool-use confir
 business-os/
 ├── CLAUDE.md                         # AI system prompt (personalize this)
 ├── docs/
-│   └── SETUP_PROMPT.md               # Complete setup guide + SQL schemas + knowledge base
+│   ├── USER_MANUAL.md                # How to use everything — chapters, recipes, diagrams
+│   ├── SETUP_PROMPT.md               # Complete setup guide + SQL schemas + knowledge base
+│   └── gbrain-setup.md               # GBrain integration plan (3 phases)
 ├── .claude/
 │   ├── prompts/                      # Blueprint development methodology
 │   ├── PRPs/                         # Product Requirements Proposal templates
@@ -454,6 +535,9 @@ business-os/
 │   ├── src/                          # Bot, server, scheduler, memory, voice, security
 │   ├── scripts/                      # status, generate-image, notify, backups
 │   └── store/                        # SQLite DB (created at runtime, gitignored)
+├── brain/                            # GBrain memory layer workspace
+│   ├── README.md                     # Setup, usage, teardown
+│   └── pages/                        # Version-controlled knowledge pages (gbrain import)
 └── finance-os/                       # Finance tracker (Next.js 16, Vercel)
     ├── src/app/                      # Dashboard, agent, finances, wizard, admin
     └── src/features/                 # auth, finances, agent, calculator, admin
